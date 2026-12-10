@@ -18,7 +18,7 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - run: mkdir -p _site && cp index.html loader.js robots.txt .nojekyll _site/
+      - run: mkdir -p _site && cp index.html loader.js robots.txt .nojekyll favicon.svg favicon-32.png favicon.ico apple-touch-icon.png _site/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
