@@ -1,10 +1,15 @@
-// The page's loader (notes/page-design.md, Where it lives): Fresh's scripts and style put into the page in the order
-// files.json gives, from one of two places:
+// The page's loader (notes/page-design.md, Where it lives; notes/book/loading.md): Fresh's scripts and style put into the
+// page in the order files.json gives, from one of two places:
 //   local:  this repository served as it is (editor/index.html): the files by their paths
 //   closed: the closed site (site/index.html): after sign-in, the private data repository read through GitHub's API with
-//           the person's token, its app/ folder holding the same files; its maps/ folder listed for the page
-// Then window.FreshSource: { name, maps() -> [{ name, path }], read(path) -> text, bytes(path) -> Uint8Array } for the maps kept there (none
-// locally), and the page started (FreshPage.start).
+//           the person's token: Fresh as one file, app/fresh.json (tools/to-site.sh: files.json and every script and
+//           style with its path), asked for side by side with the sign-in check and with the file of the map last shown,
+//           so the page waits for three requests in a row, not for one per script; each script put in the page as its
+//           own piece named by its path (//# sourceURL), so an error names the source file and its line; the maps/
+//           folder listed for the page
+// Then window.FreshSource: { name, maps() -> [{ name, path }], read(path) -> text, bytes(path) -> Uint8Array, first } for
+// the maps kept there (none locally; first: { path, got } the map last shown and its file asked for, else none), and the
+// page started (FreshPage.start).
 (function () {
   'use strict';
   var me = document.currentScript, how = me.getAttribute('data-source') || 'local';
@@ -31,7 +36,7 @@
   }
 
   // the closed site: the data repository's name and the token typed once, kept in this browser
-  var KEY = 'fresh-sign-in';
+  var KEY = 'fresh-sign-in', LAST = 'fresh-last-kept';   // LAST: the kept map last shown, written by the page (page.js remember)
   function closed(sign) {
     var repo = 'https://api.github.com/repos/' + sign.repo, api = repo + '/contents/';
     var head = { Authorization: 'Bearer ' + sign.token };
@@ -44,15 +49,15 @@
           return raw === 'bytes' ? r.arrayBuffer().then(function (a) { return new Uint8Array(a); }) : raw ? r.text() : r.json();
         });
     };
+    // the map last shown here, if kept in this repository: its file asked for at once (a zip as bytes)
+    var last = null; try { last = JSON.parse(localStorage.getItem(LAST) || 'null'); } catch (x) {}
+    var first = last && last.repo === sign.repo && typeof last.path === 'string' && /^maps\//.test(last.path) ? { path: last.path, got: get(last.path, /\.zip$/i.test(last.path) ? 'bytes' : true) } : null;
+    if (first) first.got.catch(function () {});   // said, or forgotten, by the page when it opens it
     return {
       name: sign.repo,
+      first: first,
       check: function () { return fetch(repo, { headers: head, cache: 'no-store' }).then(function (r) { if (!r.ok) throw refusedBy(r); }); },
-      files: function () { return get('app/files.json', true).then(JSON.parse); },
-      url: function (p) {
-        return get('app/' + p, true).then(function (t) {
-          return URL.createObjectURL(new Blob([t], { type: /\.css$/.test(p) ? 'text/css' : 'application/javascript' }));
-        });
-      },
+      one: function () { return get('app/fresh.json', true).then(JSON.parse); },
       maps: function () {
         var walk = function (dir) {
           return get(dir).then(function (items) {
@@ -66,14 +71,34 @@
     };
   }
 
+  // Fresh's one file: every script a piece of its own, named by its path, all put in at once and run in their order
+  function pieces(one) {
+    var blob = function (t, type) { return URL.createObjectURL(new Blob([t], { type: type })); };
+    one.styles.forEach(function (x) { addStyle(blob(x[1] + '\n/*# sourceURL=' + x[0] + ' */\n', 'text/css')); });
+    return Promise.all(one.scripts.map(function (x) {
+      return new Promise(function (ok, no) {
+        var s = document.createElement('script'), u = blob(x[1] + '\n//# sourceURL=' + x[0] + '\n', 'application/javascript');
+        s.async = false; s.src = u;
+        s.onload = function () { URL.revokeObjectURL(u); ok(); }; s.onerror = function () { no(new Error('not loaded: ' + x[0])); };
+        document.head.appendChild(s);
+      });
+    })).then(function () { return one.files; });
+  }
+
   async function start(src) {
-    if (src.check) await src.check();
-    var files = await src.files();
-    var at = function (part) { return function (f) { return src.url(part + '/' + f); }; };
-    for (var i = 0; i < files.style.length; i++) addStyle(await at('editor')(files.style[i]));
-    await inOrder(files.lib, at('lib'));
-    await inOrder(files.editor, at('editor'));
-    window.FreshSource = { name: src.name, maps: src.maps, read: src.read, bytes: src.bytes };
+    var files;
+    if (src.one) {   // the closed site: the sign-in check and Fresh's one file side by side
+      var both = await Promise.all([src.check(), src.one().catch(function (e) { return { failed: e }; })]);
+      if (both[1].failed) throw both[1].failed;
+      files = await pieces(both[1]);
+    } else {
+      files = await src.files();
+      var at = function (part) { return function (f) { return src.url(part + '/' + f); }; };
+      for (var i = 0; i < files.style.length; i++) addStyle(await at('editor')(files.style[i]));
+      await inOrder(files.lib, at('lib'));
+      await inOrder(files.editor, at('editor'));
+    }
+    window.FreshSource = { name: src.name, maps: src.maps, read: src.read, bytes: src.bytes, first: src.first || null };
     window.FreshPage.start({ adapters: files.adapters.map(function (n) { return window[n]; }), sets: (files.sets || []).map(function (n) { return window[n]; }), endings: files.endings });
   }
 
