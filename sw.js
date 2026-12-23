@@ -19,7 +19,9 @@ var KILL = false;
 var WAIT = 4000;
 var SCOPE = new URL(self.registration.scope).pathname;
 var NAME = 'fresh-offline-' + LAYOUT + ':' + SCOPE;
-var API = 'https://api.github.com/repos/';
+// GitHub's API; registered as sw.js?api=test (editor/loader.js, a test that asks, row 29r) the site's own fresh-api-test/
+// beside this worker, where the test's server plays GitHub (Playwright routes no worker's request outside Chromium)
+var API = new URL(location.href).searchParams.get('api') === 'test' ? new URL('fresh-api-test/repos/', location.href).href : 'https://api.github.com/repos/';
 var TOKEN = 'x-fresh-token';   // the digest of the token a copy of GitHub's came with
 var down = false;   // a fetch failed for want of a connection, none has come through since
 function net(d) {   // the pages are told when that changes: navigator.onLine stays true in some browsers with no network
@@ -63,7 +65,7 @@ function forget(but) {   // every copy of GitHub's, or every one kept with a tok
 }
 var owner = null;   // the digest GitHub's copies were last kept with, known in this worker's life
 
-function keyOf(req) { var u = new URL(req.url); return u.origin === location.origin ? u.origin + u.pathname : u.href; }
+function keyOf(req) { var u = new URL(req.url); return u.origin === location.origin && req.url.indexOf(API) !== 0 ? u.origin + u.pathname : u.href; }
 function digest(req) {
   var a = req.headers.get('authorization') || '';
   return crypto.subtle.digest('SHA-256', new TextEncoder().encode(a)).then(function (b) {
@@ -84,7 +86,7 @@ function keep(req, r) {   // a whole answer kept under its address, with the dig
 }
 function kept(req) {   // the copy, or null; GitHub's only to the same token
   return caches.has(NAME).then(function (h) { return h ? caches.open(NAME).then(function (c) { return c.match(keyOf(req)); }) : null; }).then(function (k) {
-    if (!k || new URL(req.url).origin === location.origin) return k || null;
+    if (!k || req.url.indexOf(API) !== 0) return k || null;
     return digest(req).then(function (d) { return k.headers.get(TOKEN) === d ? k : null; });
   });
 }
@@ -107,10 +109,8 @@ function fallback(p, req) { return p.then(function (r) { return r || kept(req).t
 self.addEventListener('fetch', function (e) {
   var req = e.request, u = new URL(req.url);
   if (KILL || req.method !== 'GET' || req.headers.has('range')) return;
-  if (u.origin !== location.origin) {
-    if (req.url.indexOf(API) === 0) e.respondWith(fallback(network(req, e), req));
-    return;   // any other site: as without the worker
-  }
+  if (req.url.indexOf(API) === 0) return void e.respondWith(fallback(network(req, e), req));
+  if (u.origin !== location.origin) return;   // any other site: as without the worker
   if (req.mode === 'navigate') {
     if (u.pathname !== SCOPE && u.pathname !== SCOPE + 'index.html') return;   // another page of the site: as without the worker
     var served, said = new Promise(function (res) { served = res; });

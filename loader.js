@@ -37,10 +37,18 @@
     };
   }
 
+  // GitHub's API, or in a browser driven by a test that asks (fresh-api-test, row 29r) the page's own address under
+  // fresh-api-test/, where the test's server plays GitHub: Playwright routes no request of a service worker outside
+  // Chromium, so the worker (site/sw.js, told by ?api=test) and the page read the same address the server answers.
+  // Same origin, so the page's connect-src ('self') covers it; a real browser never takes it (navigator.webdriver).
+  var GH = 'https://api.github.com/repos/', TESTAPI = false;
+  try { if (how !== 'local' && navigator.webdriver && localStorage.getItem('fresh-api-test')) { GH = new URL('fresh-api-test/repos/', me.src).href; TESTAPI = true; } } catch (x) {}
+  window.FreshGitHub = GH;   // editor/offline.js reads the worker's copies by it
+
   // the closed site: the data repository's name and the token typed once, kept in this browser
   var KEY = 'fresh-sign-in', LAST = 'fresh-last-kept';   // LAST: the kept map last shown, written by the page (page.js remember)
   function closed(sign) {
-    var repo = 'https://api.github.com/repos/' + sign.repo, api = repo + '/contents/';
+    var repo = GH + sign.repo, api = repo + '/contents/';
     var head = { Authorization: 'Bearer ' + sign.token };
     var refusedBy = function (r) { var e = new Error('sign-in'); e.signIn = true; e.status = r.status; return e; };
     // a missing file is no sign-in fault: only the token refused (401, 403) or the repository not found with it
@@ -132,7 +140,7 @@
     if (!('serviceWorker' in navigator)) return;
     try { if (navigator.webdriver && !localStorage.getItem('fresh-sw-test')) return; } catch (x) { return; }
     var sw = navigator.serviceWorker, had = !!sw.controller;
-    sw.register(new URL('sw.js', me.src).href, { updateViaCache: 'none' }).catch(function () {});
+    sw.register(new URL('sw.js' + (TESTAPI ? '?api=test' : ''), me.src).href, { updateViaCache: 'none' }).catch(function () {});
     if (had) return;
     // a first visit: Fresh's files and maps are read only once the worker answers, so they are kept from the start
     // (it takes over at once, clients.claim); the page and the loader, read before it, are asked again to be kept
