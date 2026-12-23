@@ -159,7 +159,10 @@
   }
   window.FreshSignOut = function () {
     try { localStorage.removeItem(KEY); localStorage.removeItem(LAST); Object.keys(localStorage).forEach(function (k) { if (/^fresh-offline-/.test(k)) localStorage.removeItem(k); }); } catch (x) {}   // with the choices to keep for offline and the maps opened (editor/offline.js)
-    return forget().then(function () { if (how !== 'local') location.reload(); });
+    // the edits kept across a reload (editor/keep-edits.js, IndexedDB fresh-edits) go too: its connection closes on
+    // the version change (editor/browser-store.js), so the delete is not held up
+    var edits = new Promise(function (ok) { try { var r = indexedDB.deleteDatabase('fresh-edits'); r.onsuccess = r.onerror = r.onblocked = function () { ok(); }; } catch (x) { ok(); } });
+    return edits.then(forget).then(function () { if (how !== 'local') location.reload(); });
   };
   window.FreshSignOut.offered = how !== 'local';   // Settings' Private maps row, Sign out, on the closed site only (editor/settings.js signOut)
 
