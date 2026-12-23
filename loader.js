@@ -33,6 +33,8 @@
       url: function (p) { return root + p; },
       files: function () { return fetch(root + 'editor/files.json', { cache: 'no-store' }).then(function (r) { return r.json(); }); },
       maps: function () { return Promise.resolve([]); },
+      script: function (p) { return addScript(root + p); },   // a file loaded when first asked (editor/vendor/, row 29w)
+      asset: function (p) { return fetch(root + p).then(function (r) { if (!r.ok) throw new Error(p + ': ' + r.status); return r.arrayBuffer(); }).then(function (a) { return new Uint8Array(a); }); },
       read: function () { return Promise.reject(new Error('no maps kept here')); }
     };
   }
@@ -77,6 +79,9 @@
         return walk('maps');
       },
       read: function (p) { return get(p, true); },
+      // editor/vendor/ read when first asked (row 29w): copied to app/vendor/ by tools/to-site.sh, a script put in as blob:
+      script: function (p) { return get('app/' + p.replace(/^editor\//, ''), true).then(function (t) { return addScript(URL.createObjectURL(new Blob([t + '\n//# sourceURL=' + p + '\n'], { type: 'application/javascript' }))); }); },
+      asset: function (p) { return get('app/' + p.replace(/^editor\//, ''), 'bytes'); },
       bytes: function (p) { return get(p, 'bytes'); }   // a set of maps (a zip) read whole
     };
   }
@@ -108,7 +113,7 @@
       await inOrder(files.lib, at('lib'));
       await inOrder(files.editor, at('editor'));
     }
-    window.FreshSource = { name: src.name, maps: src.maps, read: src.read, bytes: src.bytes, first: src.first || null };
+    window.FreshSource = { name: src.name, maps: src.maps, read: src.read, bytes: src.bytes, script: src.script, asset: src.asset, first: src.first || null };
     window.FreshAdapters = files.adapters.map(function (n) { return window[n]; });   // the readers, also for editor/image-save.js (row 28a)
     window.FreshPage.start({ adapters: window.FreshAdapters, sets: (files.sets || []).map(function (n) { return window[n]; }), endings: files.endings });
   }
