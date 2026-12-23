@@ -101,7 +101,8 @@
       await inOrder(files.editor, at('editor'));
     }
     window.FreshSource = { name: src.name, maps: src.maps, read: src.read, bytes: src.bytes, first: src.first || null };
-    window.FreshPage.start({ adapters: files.adapters.map(function (n) { return window[n]; }), sets: (files.sets || []).map(function (n) { return window[n]; }), endings: files.endings });
+    window.FreshAdapters = files.adapters.map(function (n) { return window[n]; });   // the readers, also for editor/image-save.js (row 28a)
+    window.FreshPage.start({ adapters: window.FreshAdapters, sets: (files.sets || []).map(function (n) { return window[n]; }), endings: files.endings });
   }
 
   function signInForm(why) {
