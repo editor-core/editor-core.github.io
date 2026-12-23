@@ -7,12 +7,14 @@
 //           so the page waits for three requests in a row, not for one per script; each script put in the page as its
 //           own piece named by its path (//# sourceURL), so an error names the source file and its line; the maps/
 //           folder listed for the page
-// Then window.FreshSource: { name, maps() -> [{ name, path }], read(path) -> text, bytes(path) -> Uint8Array, first } for
+// Then window.FreshSource: { name, maps() -> [{ name, path, size }], read(path) -> text, bytes(path) -> Uint8Array, first } for
 // the maps kept there (none locally; first: { path, got } the map last shown and its file asked for, else none), and the
 // page started (FreshPage.start).
 (function () {
   'use strict';
   var me = document.currentScript, how = me.getAttribute('data-source') || 'local';
+  // the theme kept (editor/themes.js, row 24g) on html before the page is built: Fog with no key, none for White and blue
+  try { var th = localStorage.getItem('fresh-theme') || 'fog'; if (th !== 'white') document.documentElement.setAttribute('data-theme', th); } catch (e) {}
 
   function addScript(src) {
     return new Promise(function (ok, no) {
@@ -51,7 +53,7 @@
     };
     // the map last shown here, if kept in this repository: its file asked for at once (a zip as bytes)
     var last = null; try { last = JSON.parse(localStorage.getItem(LAST) || 'null'); } catch (x) {}
-    var first = last && last.repo === sign.repo && typeof last.path === 'string' && /^maps\//.test(last.path) ? { path: last.path, got: get(last.path, /\.zip$/i.test(last.path) ? 'bytes' : true) } : null;
+    var first = !location.hash.slice(1) && last && last.repo === sign.repo && typeof last.path === 'string' && /^maps\//.test(last.path) ? { path: last.path, got: get(last.path, /\.zip$/i.test(last.path) ? 'bytes' : true) } : null;
     if (first) first.got.catch(function () {});   // said, or forgotten, by the page when it opens it
     return {
       name: sign.repo,
@@ -61,7 +63,7 @@
       maps: function () {
         var walk = function (dir) {
           return get(dir).then(function (items) {
-            return Promise.all(items.map(function (it) { return it.type === 'dir' ? walk(it.path) : [{ name: it.name, path: it.path }]; }));
+            return Promise.all(items.map(function (it) { return it.type === 'dir' ? walk(it.path) : [{ name: it.name, path: it.path, size: it.size }]; }));
           }).then(function (ls) { return [].concat.apply([], ls); }, function (e) { if (e.status === 404) return []; throw e; });
         };
         return walk('maps');
@@ -117,16 +119,56 @@
   }
   function go(sign) {
     start(closed(sign)).catch(function (e) {
-      if (e.signIn) { try { localStorage.removeItem(KEY); } catch (x) {} return signInForm('The repository or the token was not accepted (' + e.status + ').'); }
+      if (e.signIn) { try { localStorage.removeItem(KEY); } catch (x) {} forget(); return signInForm('The repository or the token was not accepted (' + e.status + ').'); }
       if (e.status === 404) e.message = 'Fresh is not in the repository yet (' + e.message + ')';
       document.body.appendChild(document.createTextNode('Fresh did not start: ' + e.message));
     });
   }
 
+  // kept for offline (site/sw.js, notes/core-design.md E6): the closed site's worker; none locally, none in a browser
+  // driven by a test unless it asks (fresh-sw-test), so its routes see every request (today's atlas-sw-test)
+  function worker() {
+    if (!('serviceWorker' in navigator)) return;
+    try { if (navigator.webdriver && !localStorage.getItem('fresh-sw-test')) return; } catch (x) { return; }
+    var sw = navigator.serviceWorker, had = !!sw.controller;
+    sw.register(new URL('sw.js', me.src).href, { updateViaCache: 'none' }).catch(function () {});
+    if (had) return;
+    // a first visit: Fresh's files and maps are read only once the worker answers, so they are kept from the start
+    // (it takes over at once, clients.claim); the page and the loader, read before it, are asked again to be kept
+    return new Promise(function (ok) {
+      var t = setTimeout(ok, 3000);
+      sw.addEventListener('controllerchange', function () {
+        clearTimeout(t);
+        [location.pathname, me.src].forEach(function (u) { fetch(u, { cache: 'no-cache' }).catch(function () {}); });
+        ok();
+      }, { once: true });
+    });
+  }
+
+  // signing out: the token and the map last shown forgotten, and every answer of GitHub's the worker kept (site/sw.js);
+  // the page shows the sign-in again. Also when a token is refused (go). Resolves once the worker has dropped them.
+  function forget() {
+    if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller) return Promise.resolve();
+    var sw = navigator.serviceWorker;
+    return new Promise(function (ok) {
+      var t = setTimeout(ok, 3000);
+      var heard = function (e) { if (e.data && e.data.forgot) { clearTimeout(t); sw.removeEventListener('message', heard); ok(); } };
+      sw.addEventListener('message', heard);
+      sw.controller.postMessage({ forget: true });
+    });
+  }
+  window.FreshSignOut = function () {
+    try { localStorage.removeItem(KEY); localStorage.removeItem(LAST); Object.keys(localStorage).forEach(function (k) { if (/^fresh-offline-/.test(k)) localStorage.removeItem(k); }); } catch (x) {}   // with the choices to keep for offline and the maps opened (editor/offline.js)
+    return forget().then(function () { if (how !== 'local') location.reload(); });
+  };
+  window.FreshSignOut.offered = how !== 'local';   // Settings' Private maps row, Sign out, on the closed site only (editor/settings.js signOut)
+
   if (how === 'local') start(local()).catch(function (e) { document.body.appendChild(document.createTextNode('Fresh did not start: ' + e.message)); });
   else {
-    var sign = null;
-    try { sign = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (x) {}
-    if (sign && sign.repo && sign.token) go(sign); else signInForm();
+    Promise.resolve(worker()).then(function () {
+      var sign = null;
+      try { sign = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (x) {}
+      if (sign && sign.repo && sign.token) go(sign); else signInForm();
+    });
   }
 })();
