@@ -11,6 +11,10 @@
 //   GitHub's copies are one person's: a copy kept with another token drops every earlier one first (a token that
 //   changes), a 401 drops them all (the token refused), and so does the page's { forget: true } (signing out, the
 //   loader's FreshSignOut), as a person on a shared computer would expect; the site's own files stay.
+//   Download PDF's writer and fonts (app/vendor/, row 29w2): read by the page only at the first Download PDF, so a page
+//   kept from a visit with no PDF made would have none offline. So each time Fresh's one file (app/fresh.json) is kept
+//   from GitHub, the folder app/vendor/ is listed with the same token and each of its files whose sha (else size) is
+//   not the one kept is read and kept, in the background (about 1.3 MB once, then one listing a load).
 // One copy per address (a query is kept in the key for GitHub, left out for the site's own files).
 // KILL: a release with true drops every copy this scope kept and unregisters the worker (today's sw.js KILL, the
 // unregister asked for while it installs, before it takes over).
@@ -72,12 +76,14 @@ function digest(req) {
     return Array.prototype.map.call(new Uint8Array(b), function (x) { return (x + 256).toString(16).slice(1); }).join('');
   });
 }
-function keep(req, r) {   // a whole answer kept under its address, with the digest of its token for GitHub's
+var SHA = 'x-fresh-sha';   // a vendor file's sha (or size) in GitHub's listing, so an unchanged one is not read again
+function keep(req, r, sha) {   // a whole answer kept under its address, with the digest of its token for GitHub's
   if (!r || r.status !== 200 || (r.type !== 'basic' && r.type !== 'cors')) return Promise.resolve();
   var api = req.url.indexOf(API) === 0;
   return Promise.all([r.blob(), digest(req)]).then(function (got) {
     var h = new Headers(r.headers);
     h.set(TOKEN, got[1]);
+    if (sha) h.set(SHA, sha);
     var put = function () { return caches.open(NAME).then(function (c) { return c.put(keyOf(req), new Response(got[0], { status: 200, statusText: r.statusText, headers: h })); }); };
     if (!api) return put();
     if (owner === got[1]) return inTurn(put);
@@ -90,6 +96,21 @@ function kept(req) {   // the copy, or null; GitHub's only to the same token
     return digest(req).then(function (d) { return k.headers.get(TOKEN) === d ? k : null; });
   });
 }
+var ONE = /\/contents\/app\/fresh\.json$/, VENDOR = 'app/vendor';
+function vendor(req) {   // after Fresh's one file is kept: app/vendor/ beside it, each file read only when it changed
+  var base = req.url.split('?')[0].replace(ONE, '/contents/'), auth = req.headers.get('authorization') || '';
+  var ask = function (u, raw) { return new Request(u, { headers: { Authorization: auth, Accept: raw ? 'application/vnd.github.raw' : 'application/vnd.github+json' }, cache: 'no-store' }); };
+  return fetch(ask(base + VENDOR)).then(function (r) { return r.ok ? r.json() : []; }).then(function (items) {
+    if (!Array.isArray(items)) return;
+    return items.filter(function (it) { return it && it.type === 'file' && typeof it.name === 'string'; }).reduce(function (p, it) {
+      var q = ask(base + VENDOR + '/' + encodeURIComponent(it.name), true), sha = String(it.sha || it.size || '');
+      return p.then(function () { return kept(q); }).then(function (k) {
+        if (k && sha && k.headers.get(SHA) === sha) return;
+        return fetch(q).then(function (r) { return keep(q, r, sha); });
+      });
+    }, Promise.resolve());
+  }).catch(function () {});
+}
 function network(req, e, wait) {   // the network's answer at once, kept beside it (e.waitUntil); null when it fails.
   // wait: the answer served; a page is kept only when it is the one served (a late one would leave code of another release)
   var copy, got = fetch(req).then(function (r) {
@@ -99,7 +120,10 @@ function network(req, e, wait) {   // the network's answer at once, kept beside 
   }, function (x) { if (!x || x.name !== 'AbortError') net(true); return null; });
   e.waitUntil(got.then(function (r) {
     if (!r) return;
-    return (wait || Promise.resolve(r)).then(function (served) { if (served === r) return keep(req, copy); });
+    return (wait || Promise.resolve(r)).then(function (served) {
+      if (served !== r) return;
+      return keep(req, copy).then(function () { if (r.status === 200 && req.url.indexOf(API) === 0 && ONE.test(req.url.split('?')[0])) return vendor(req); });
+    });
   }));
   return got;
 }
