@@ -49,6 +49,25 @@
 
   // the closed site: the data repository's name and the token typed once, kept in this browser
   var KEY = 'fresh-sign-in', LAST = 'fresh-last-kept';   // LAST: the kept map last shown, written by the page (page.js remember)
+  // Two keys (row 34c1): the sign-in is the closed site's way in (Fresh itself and maps/ read with it); the write key
+  // (fresh-github: { repo, token }) is the place GitHub's, what saves and lists the kept maps go by. It is set from the
+  // sign-in at the first sign-in on the closed site (sign.keyed marks it done, so a Disconnect is not undone at the next
+  // visit), and typed in Switch's token step (editor/switch.js) on either page. Disconnect drops it alone, with the
+  // places.tsv copy (fresh-places); Sign out drops both.
+  //   window.FreshKey: { get() -> { repo, token } or null, set(repo, token) -> true if kept, drop() }
+  var WKEY = 'fresh-github', PLACES = 'fresh-places';
+  window.FreshKey = {
+    get: function () { try { var k = JSON.parse(localStorage.getItem(WKEY) || 'null'); return k && k.repo && k.token ? k : null; } catch (x) { return null; } },
+    set: function (repo, token) { try { localStorage.setItem(WKEY, JSON.stringify({ repo: repo, token: token })); return true; } catch (x) { return false; } },
+    drop: function () { try { localStorage.removeItem(WKEY); localStorage.removeItem(PLACES); } catch (x) {} }
+  };
+  // a repository's maps read and listed with the write key (row 34c2): Connect on either page lists that repository's maps
+  window.FreshGitHubSource = function (key) { var s = closed(key); return { name: s.name, maps: s.maps, read: s.read, sha: s.sha, bytes: s.bytes, github: { repo: key.repo, token: key.token }, first: null }; };
+  function keyed(sign) {   // the first sign-in here: the write key set from it, once
+    if (sign.keyed) return;
+    window.FreshKey.set(sign.repo, sign.token); sign.keyed = true;
+    try { localStorage.setItem(KEY, JSON.stringify(sign)); } catch (x) {}
+  }
   function closed(sign) {
     var repo = GH + sign.repo, api = repo + '/contents/';
     var head = { Authorization: 'Bearer ' + sign.token };
@@ -67,16 +86,20 @@
     if (first) first.got.catch(function () {});   // said, or forgotten, by the page when it opens it
     return {
       name: sign.repo,
+      github: { repo: sign.repo, token: sign.token },   // the page's place for kept maps (row 34b, lib/places/github.js)
       first: first,
       check: function () { return fetch(repo, { headers: head, cache: 'no-store' }).then(function (r) { if (!r.ok) throw refusedBy(r); }); },
       one: function () { return get('app/fresh.json', true).then(JSON.parse); },
       maps: function () {
         var walk = function (dir) {
           return get(dir).then(function (items) {
-            return Promise.all(items.map(function (it) { return it.type === 'dir' ? walk(it.path) : [{ name: it.name, path: it.path, size: it.size }]; }));
+            return Promise.all(items.map(function (it) { return it.type === 'dir' ? walk(it.path) : [{ name: it.name, path: it.path, size: it.size, sha: it.sha }]; }));
           }).then(function (ls) { return [].concat.apply([], ls); }, function (e) { if (e.status === 404) return []; throw e; });
         };
         return walk('maps');
+      },
+      sha: function (p) {   // a file's sha from its folder's listing, which has a save's at once (row 34b)
+        return get(p.replace(/\/[^\/]*$/, '')).then(function (items) { var it = items.filter(function (i) { return i.path === p; })[0]; return it ? it.sha : null; });
       },
       read: function (p) { return get(p, true); },
       // editor/vendor/ read when first asked (row 29w): copied to app/vendor/ by tools/to-site.sh, a script put in as blob:
@@ -113,7 +136,7 @@
       await inOrder(files.lib, at('lib'));
       await inOrder(files.editor, at('editor'));
     }
-    window.FreshSource = { name: src.name, maps: src.maps, read: src.read, bytes: src.bytes, script: src.script, asset: src.asset, first: src.first || null };
+    window.FreshSource = { name: src.name, maps: src.maps, read: src.read, bytes: src.bytes, script: src.script, asset: src.asset, first: src.first || null, github: src.github || null, sha: src.sha || null };
     window.FreshAdapters = files.adapters.map(function (n) { return window[n]; });   // the readers, also for editor/image-save.js (row 28a)
     window.FreshPage.start({ adapters: window.FreshAdapters, sets: (files.sets || []).map(function (n) { return window[n]; }), endings: files.endings });
   }
@@ -128,11 +151,14 @@
       if (!/^[\w.-]+\/[\w.-]+$/.test(sign.repo)) { f.hidden = false; document.getElementById('sign-in-why').textContent = 'The repository is written owner/name.'; return signInForm(); }
       try { localStorage.setItem(KEY, JSON.stringify(sign)); } catch (x) {}
       f.hidden = true;
-      go(sign);
+      go(sign, true);
     }, { once: true });
   }
-  function go(sign) {
-    start(closed(sign)).catch(function (e) {
+  function go(sign, typed) {   // typed: just signed in; else the sign-in kept, written before row 34c1 if not keyed
+    var src = closed(sign);
+    if (!typed && !sign.keyed) keyed(sign);   // a sign-in kept from before the two keys: keyed now, as at a first sign-in
+    if (typed) src.check = (function (c) { return function () { return c().then(function () { keyed(sign); }); }; })(src.check);   // keyed once accepted
+    start(src).catch(function (e) {
       if (e.signIn) { try { localStorage.removeItem(KEY); } catch (x) {} forget(); return signInForm('The repository or the token was not accepted (' + e.status + ').'); }
       if (e.status === 404) e.message = 'Fresh is not in the repository yet (' + e.message + ')';
       document.body.appendChild(document.createTextNode('Fresh did not start: ' + e.message));
@@ -172,7 +198,7 @@
     });
   }
   window.FreshSignOut = function () {
-    try { localStorage.removeItem(KEY); localStorage.removeItem(LAST); Object.keys(localStorage).forEach(function (k) { if (/^fresh-offline-/.test(k)) localStorage.removeItem(k); }); } catch (x) {}   // with the choices to keep for offline and the maps opened (editor/offline.js)
+    try { localStorage.removeItem(KEY); localStorage.removeItem(LAST); localStorage.removeItem('fresh-pages'); window.FreshKey.drop(); Object.keys(localStorage).forEach(function (k) { if (/^fresh-offline-/.test(k)) localStorage.removeItem(k); }); } catch (x) {}   // with the choices to keep for offline and the maps opened (editor/offline.js)
     // the edits kept across a reload (editor/keep-edits.js, IndexedDB fresh-edits) go too: its connection closes on
     // the version change (editor/browser-store.js), so the delete is not held up
     var gone = function (n) { return new Promise(function (ok) { try { var r = indexedDB.deleteDatabase(n); r.onsuccess = r.onerror = r.onblocked = function () { ok(); }; } catch (x) { ok(); } }); };
