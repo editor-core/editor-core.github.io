@@ -62,7 +62,7 @@
     drop: function () { try { localStorage.removeItem(WKEY); localStorage.removeItem(PLACES); } catch (x) {} }
   };
   // a repository's maps read and listed with the write key (row 34c2): Connect on either page lists that repository's maps
-  window.FreshGitHubSource = function (key) { var s = closed(key); return { name: s.name, maps: s.maps, read: s.read, sha: s.sha, bytes: s.bytes, github: { repo: key.repo, token: key.token }, first: null }; };
+  window.FreshGitHubSource = function (key) { var s = closed(key); return { name: s.name, maps: s.maps, read: s.read, config: s.config, sha: s.sha, bytes: s.bytes, github: { repo: key.repo, token: key.token }, first: null }; };
   function keyed(sign) {   // the first sign-in here: the write key set from it, once
     if (sign.keyed) return;
     window.FreshKey.set(sign.repo, sign.token); sign.keyed = true;
@@ -102,6 +102,7 @@
         return get(p.replace(/\/[^\/]*$/, '')).then(function (items) { var it = items.filter(function (i) { return i.path === p; })[0]; return it ? it.sha : null; });
       },
       read: function (p) { return get(p, true); },
+      config: function () { return get('_config.yml', true).then(null, function (e) { if (e.status === 404) return null; throw e; }); },   // the site's _config.yml beside places.tsv, null where it has none (map_ids, row 37c)
       // editor/vendor/ read when first asked (row 29w): copied to app/vendor/ by tools/to-site.sh, a script put in as blob:
       script: function (p) { return get('app/' + p.replace(/^editor\//, ''), true).then(function (t) { return addScript(URL.createObjectURL(new Blob([t + '\n//# sourceURL=' + p + '\n'], { type: 'application/javascript' }))); }); },
       asset: function (p) { return get('app/' + p.replace(/^editor\//, ''), 'bytes'); },
@@ -136,7 +137,7 @@
       await inOrder(files.lib, at('lib'));
       await inOrder(files.editor, at('editor'));
     }
-    window.FreshSource = { name: src.name, maps: src.maps, read: src.read, bytes: src.bytes, script: src.script, asset: src.asset, first: src.first || null, github: src.github || null, sha: src.sha || null };
+    window.FreshSource = { name: src.name, maps: src.maps, read: src.read, config: src.config || null, bytes: src.bytes, script: src.script, asset: src.asset, first: src.first || null, github: src.github || null, sha: src.sha || null };
     window.FreshAdapters = files.adapters.map(function (n) { return window[n]; });   // the readers, also for editor/image-save.js (row 28a)
     window.FreshPage.start({ adapters: window.FreshAdapters, sets: (files.sets || []).map(function (n) { return window[n]; }), endings: files.endings });
   }
