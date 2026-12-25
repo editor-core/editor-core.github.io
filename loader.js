@@ -71,7 +71,7 @@
   function closed(sign) {
     var repo = GH + sign.repo, api = repo + '/contents/';
     var head = { Authorization: 'Bearer ' + sign.token };
-    var refusedBy = function (r) { var e = new Error('sign-in'); e.signIn = true; e.status = r.status; return e; };
+    var refusedBy = function (r) { var e = new Error('sign-in'); e.signIn = true; e.status = r.status; e.rateZero = r.headers && r.headers.get('x-ratelimit-remaining') === '0'; return e; };
     // a missing file is no sign-in fault: only the token refused (401, 403) or the repository not found with it
     var get = function (p, raw) {   // raw: true the text, 'bytes' a Uint8Array; else the JSON listing
       return fetch(api + p.split('/').map(encodeURIComponent).join('/'), { headers: Object.assign({ Accept: raw ? 'application/vnd.github.raw' : 'application/vnd.github+json' }, head), cache: 'no-store' })
@@ -142,6 +142,15 @@
     window.FreshPage.start({ adapters: window.FreshAdapters, sets: (files.sets || []).map(function (n) { return window[n]; }), endings: files.endings });
   }
 
+  // the words of a sign-in refused: a copy of FreshMessages.why (editor/messages.js, the master), as the sign-in comes
+  // before the editor's files are read; tests/unit/messages-layer.test.js keeps the two in step
+  function why(status, rateZero) {
+    var s = Number(status);
+    return s === 401 ? 'The token was not accepted.' : s === 404 ? 'The token cannot read the maps.' :
+      (s === 403 && rateZero) || s === 429 ? 'GitHub is busy. Try again in a few minutes.' :
+      s === 403 ? 'The token has no access to the maps.' :
+      s >= 500 ? 'GitHub is not answering (' + s + '). Try again later.' : 'GitHub refused (' + status + ').';
+  }
   function signInForm(why) {
     var f = document.getElementById('sign-in');
     f.hidden = false;
@@ -160,7 +169,7 @@
     if (!typed && !sign.keyed) keyed(sign);   // a sign-in kept from before the two keys: keyed now, as at a first sign-in
     if (typed) src.check = (function (c) { return function () { return c().then(function () { keyed(sign); }); }; })(src.check);   // keyed once accepted
     start(src).catch(function (e) {
-      if (e.signIn) { try { localStorage.removeItem(KEY); } catch (x) {} forget(); return signInForm('The repository or the token was not accepted (' + e.status + ').'); }
+      if (e.signIn) { try { localStorage.removeItem(KEY); } catch (x) {} forget(); return signInForm(why(e.status, e.rateZero)); }
       if (e.status === 404) e.message = 'Fresh is not in the repository yet (' + e.message + ')';
       document.body.appendChild(document.createTextNode('Fresh did not start: ' + e.message));
     });
