@@ -13,8 +13,14 @@
 (function () {
   'use strict';
   var me = document.currentScript, how = me.getAttribute('data-source') || 'local';
-  // the theme kept (editor/themes.js, row 24g) on html before the page is built: Fog with no key, none for White and blue
-  try { var th = localStorage.getItem('fresh-theme') || 'fog'; if (th !== 'white') document.documentElement.setAttribute('data-theme', th); } catch (e) {}
+  // the theme kept (editor/themes.js, rows 24g and P1) on html before the page is built: none for White and blue, the
+  // default, which keeps no key; a removed theme's key moved to its heir (FreshThemes.OLD, the same table, as today's head)
+  try {
+    var th = localStorage.getItem('fresh-theme'), OLDTH = { 'fog-grey': 'fog', 'fog-dark': 'fog', 'fog-new': 'fog', 'fog-blue': 'fog', 'fog-light': 'fog', 'washi-plain': 'washi',
+      'cast-iron-brushed': 'cast-iron', dark: 'dark-flat', linen: 'linen-blue', white: null, neutral: null, pathwaydesigner: null };
+    if (th !== null && Object.prototype.hasOwnProperty.call(OLDTH, th)) { th = OLDTH[th]; if (th) localStorage.setItem('fresh-theme', th); else localStorage.removeItem('fresh-theme'); }
+    if (th) document.documentElement.setAttribute('data-theme', th);
+  } catch (e) {}
 
   function addScript(src) {
     return new Promise(function (ok, no) {
@@ -77,9 +83,20 @@
       return fetch(api + p.split('/').map(encodeURIComponent).join('/'), { headers: Object.assign({ Accept: raw ? 'application/vnd.github.raw' : 'application/vnd.github+json' }, head), cache: 'no-store' })
         .then(function (r) {
           if (r.status === 401 || r.status === 403) throw refusedBy(r); if (r.status === 404) { var e = new Error(p + ' is not in the repository'); e.status = 404; throw e; } if (!r.ok) throw new Error(p + ': ' + r.status);
-          return raw === 'bytes' ? r.arrayBuffer().then(function (a) { return new Uint8Array(a); }) : raw ? r.text() : r.json();
+          return raw === 'bytes' ? r.arrayBuffer().then(function (a) { return new Uint8Array(a); }) : raw ? r.text() : r.json().then(function (d) { return dirWhole(p, d).then(function (w) { return w || d; }); });
         });
     };
+    // a folder listed whole (row P9; today's core.js dirWhole, 553cd49): GitHub's contents listing stops at 1,000 entries,
+    // so past that the folder's git tree is read, in the listing's form; a truncated or refused tree null (the caller
+    // keeps the listing it had). tests/unit/dir-whole.test.js runs it against a GitHub played there
+    var treeApi = function (p) { return fetch(repo + p, { headers: Object.assign({ Accept: 'application/vnd.github+json' }, head), cache: 'no-store' }); };
+    function dirWhole(path, d) {
+      if (!Array.isArray(d) || d.length < 1000) return Promise.resolve(d);
+      return treeApi('/git/trees/main:' + path.split('/').map(encodeURIComponent).join('/')).then(function (r) { return r.ok ? r.json() : null; }).then(function (t) {
+        if (!t || !Array.isArray(t.tree) || t.truncated) return null;
+        return t.tree.map(function (e) { return { name: e.path, path: path + '/' + e.path, sha: e.sha, size: e.size, type: e.type === 'tree' ? 'dir' : e.type === 'blob' ? 'file' : e.type }; });
+      }).catch(function () { return null; });
+    }
     // the map last shown here, if kept in this repository: its file asked for at once (a zip as bytes)
     var last = null; try { last = JSON.parse(localStorage.getItem(LAST) || 'null'); } catch (x) {}
     var first = !location.hash.slice(1) && last && last.repo === sign.repo && typeof last.path === 'string' && /^maps\//.test(last.path) ? { path: last.path, got: get(last.path, /\.zip$/i.test(last.path) ? 'bytes' : true) } : null;
