@@ -86,8 +86,9 @@ function keep(req, r, sha) {   // a whole answer kept under its address, with th
     if (sha) h.set(SHA, sha);
     var put = function () { return caches.open(NAME).then(function (c) { return c.put(keyOf(req), new Response(got[0], { status: 200, statusText: r.statusText, headers: h })); }); };
     if (!api) return put();
-    if (owner === got[1]) return inTurn(put);
-    return forget(got[1]).then(function () { owner = got[1]; return inTurn(put); });   // another token: the earlier one's copies go first
+    var told = function () { return self.clients.matchAll({ type: 'window' }).then(function (cs) { cs.forEach(function (c) { c.postMessage({ stored: NAME }); }); }); };   // the pages read the copies again: the answer was served before it was kept (offline-keep-c)
+    if (owner === got[1]) return inTurn(put).then(told);
+    return forget(got[1]).then(function () { owner = got[1]; return inTurn(put); }).then(told);   // another token: the earlier one's copies go first
   }).catch(function () {});
 }
 function kept(req) {   // the copy, or null; GitHub's only to the same token
