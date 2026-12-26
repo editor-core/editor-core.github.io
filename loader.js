@@ -16,7 +16,7 @@
   // the theme kept (editor/themes.js, rows 24g and P1) on html before the page is built: none for White and blue, the
   // default, which keeps no key; a removed theme's key moved to its heir (FreshThemes.OLD, the same table, as today's head)
   try {
-    var th = localStorage.getItem('fresh-theme'), OLDTH = { 'fog-grey': 'fog', 'fog-dark': 'fog', 'fog-new': 'fog', 'fog-blue': 'fog', 'fog-light': 'fog', 'washi-plain': 'washi',
+    var th = localStorage.getItem('fresh-theme'), OLDTH = { 'fog-grey': 'fog', 'fog-dark': 'fog', 'fog-new': 'fog', 'fog-blue': 'fog', 'fog-light': 'fog', 'washi-plain': 'washi', grey: null, 'manga-light': 'manga',
       'cast-iron-brushed': 'cast-iron', dark: 'dark-flat', linen: 'linen-blue', white: null, neutral: null, pathwaydesigner: null };
     if (th !== null && Object.prototype.hasOwnProperty.call(OLDTH, th)) { th = OLDTH[th]; if (th) localStorage.setItem('fresh-theme', th); else localStorage.removeItem('fresh-theme'); }
     if (th) document.documentElement.setAttribute('data-theme', th);
